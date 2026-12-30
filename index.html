@@ -39,7 +39,9 @@ body{position:fixed;inset:0;width:100%;-webkit-touch-callout:none;-webkit-tap-hi
 #cards section{background:linear-gradient(#34428a,#232d63);border:4px solid #fff;border-radius:18px;padding:16px 14px;text-align:center;box-shadow:0 8px 0 #0a0d1c}
 #cards h3{margin:8px 0 6px;font-size:26px;font-weight:400;color:#ffe37a} #wait,#status{font-family:"RocknRoll One","Meiryo",sans-serif}
 #cards p{word-break:keep-all;margin:0;font:400 18px/1.55 "RocknRoll One","Meiryo",sans-serif}
-#cards canvas{position:static;transform:none;width:104px;height:104px;margin:0 auto}
+#topRule{font:400 19px/1.3 "RocknRoll One","Meiryo",sans-serif;background:linear-gradient(#8a6412,#3d2c0a);border:3px solid #ffd23e;border-radius:12px;padding:9px 26px} #topRule b{font-family:"Dela Gothic One";font-weight:400;color:#ffd23e}
+#how{gap:12px!important}
+#cards canvas{position:static;transform:none;width:88px;height:88px;margin:0 auto}
 #keys{font:400 20px/1.7 "RocknRoll One","Meiryo",sans-serif;text-align:center} #keys b{font-family:"Dela Gothic One";font-weight:400;color:#6ff0e0}
 #optRows{display:grid;gap:22px;background:linear-gradient(#34428a,#232d63);border:4px solid #fff;border-radius:22px;padding:34px 44px;box-shadow:0 10px 0 #0a0d1c}
 .opt{display:grid;grid-template-columns:170px 290px 290px;gap:22px;align-items:center} .opt b{font-weight:400;font-size:30px;color:#ffe37a}
@@ -86,6 +88,7 @@ label.opt{grid-template-columns:170px 480px 100px} .opt output{font-size:28px;te
   <div id="how" role="dialog" aria-modal="true" aria-label="HOW TO PLAY" hidden>
     <h2>HOW TO PLAY</h2>
     <div id="cards"></div>
+    <div id="topRule"><b>TOP PLAYER</b> トップになると つぎの DASH まで <b>2びょう</b> (みんなは 1.3)　DASH のあと <b>0.1びょう</b> ストップ!</div>
     <div id="keys"><b>MOVE</b> WASD / みぎクリック　　<b>DASH</b> ひだりクリック / Space　　<b>OPTION</b> Esc　　<b>MUTE</b> M<br><b>スマホ</b>　<b>MOVE</b> ひだりスティック　　<b>DASH</b> みぎボタン</div>
     <button id="bClose" class="main">OK!</button>
   </div>
@@ -110,7 +113,8 @@ const T = {
   coinMax: 34, coinEvery: 0.16,
   feverAt: 10, feverCoin: 3,
   gemEvery: 11,       // ダイヤが出る間隔（秒）。場に出るのは1個まで
-  topSize: 1.28,      // 1位の体の大きさ（倍）。大きいほど当てられやすい
+  topRest: 0.1,       // 1位の人が突進のあとに動けない秒数
+  topCooldown: 2,     // 1位の人が次に攻撃できるまでの秒数（ほかの人は dashCooldown）
   eventLen: 7,
   itemEvery: 4.5, itemMax: 3, // アイテムが出る間隔（秒）と同時に置かれる数
   cpuWind: 0.35,      // CPUが突進する前の予告の秒数（長いほどよけやすい）
@@ -327,7 +331,7 @@ function drawPad(t){
     const c = me ? me.color : '#3fa9ff', kx = x + dx, ky = y + dy, kr = R * 0.46; let q = g.createRadialGradient(kx - kr * 0.3, ky - kr * 0.4, kr * 0.1, kx, ky, kr); q.addColorStop(0, lighten(c, 0.6)); q.addColorStop(0.6, c); q.addColorStop(1, lighten(c, -0.35));
     g.globalAlpha = 1; circle(kx, ky + 4, kr + 3, 'rgba(8,11,24,.6)'); circle(kx, ky, kr + 3, '#ffffff'); circle(kx, ky, kr, q);
     // 攻撃ボタン：待ち時間は暗くなって一周で戻り、溜めると黄色い輪が伸びる
-    const hit = touch.dash !== null, cd = me ? clamp(me.cd / T.dashCooldown, 0, 1) : 0, ch = me ? (me.chg || 0) / T.chargeMax : 0, B = R * (hit ? 0.9 : 0.98), bx = L.bx, by = L.by + (hit ? 4 : 0);
+    const hit = touch.dash !== null, cd = me ? clamp(me.cd / (me.cdm || T.dashCooldown), 0, 1) : 0, ch = me ? (me.chg || 0) / T.chargeMax : 0, B = R * (hit ? 0.9 : 0.98), bx = L.bx, by = L.by + (hit ? 4 : 0);
     circle(bx, L.by + 7, B, 'rgba(8,11,24,.75)'); circle(bx, by, B, '#ffffff'); q = g.createRadialGradient(bx - B * 0.3, by - B * 0.4, B * 0.1, bx, by, B); q.addColorStop(0, '#ff9a7a'); q.addColorStop(0.5, '#ff3d2e'); q.addColorStop(1, '#a5101c'); circle(bx, by, B * 0.92, q);
     g.save(); g.translate(bx + (ch >= 1 ? Math.sin(t * 40) * 1.5 : 0), by); g.rotate(-0.6); g.lineJoin = 'round'; g.lineCap = 'round'; // ツノと勢いの線
     g.beginPath(); g.moveTo(B * 0.62, 0); g.lineTo(-B * 0.14, -B * 0.34); g.quadraticCurveTo(B * 0.02, 0, -B * 0.14, B * 0.34); g.closePath(); g.lineWidth = B * 0.14; g.strokeStyle = '#10152a'; g.stroke(); g.fillStyle = ch > 0 ? '#ffe94a' : '#ffffff'; g.fill();
@@ -424,7 +428,7 @@ function start(){
     const p = { id: i, human, ai, name: human ? slot.name : ai.name, color: COLORS[i],
       x: CORNERS[i][0], y: CORNERS[i][1], vx: 0, vy: 0, ix: 0, iy: 0, fx: i % 2 ? -1 : 1, fy: 0, r: 24,
       carry: 0, hold: 0, banked: 0, shown: 0, bankP: 0, dash: 0, cd: 0, dead: 0, inv: 0, boost: 0, stun: 0,
-      chain: 0, chainT: 0, kills: 0, streak: 0, best: 0, lastLv: 0, aiT: 0, fxs: {}, calm: 1, wind: 0, chg: 0, held: false, sx: 0, sy: 0, dx: 1, dy: 0, goal: 0, wantDash: false, tx: 0, ty: 0, prey: null };
+      chain: 0, chainT: 0, kills: 0, streak: 0, best: 0, lastLv: 0, aiT: 0, fxs: {}, calm: 1, wind: 0, chg: 0, cdm: T.dashCooldown, held: false, sx: 0, sy: 0, dx: 1, dy: 0, goal: 0, wantDash: false, tx: 0, ty: 0, prey: null };
     newGoal(p); return p;
   });
   for (let i = 0; i < 22; i++) spawnCoin();
@@ -807,7 +811,7 @@ function drawChain(p, t){ // 続けて取っている枚数。途切れるまで
 }
 // 攻撃ゲージ：頭の上。たまる途中はオレンジ、満タンは水色、長押しで溜めている間は黄色
 function drawGauge(p, t, own, up){
-  const cd = clamp(p.cd / T.dashCooldown, 0, 1), ch = clamp((p.chg || 0) / T.chargeMax, 0, 1), flash = own ? E.ready : 0; if (!own && (cd <= 0 || p.fxs.stealth > 0)) return;
+  const cd = clamp(p.cd / (p.cdm || T.dashCooldown), 0, 1), ch = clamp((p.chg || 0) / T.chargeMax, 0, 1), flash = own ? E.ready : 0; if (!own && (cd <= 0 || p.fxs.stealth > 0)) return;
   const w = own ? 84 : 50, h = own ? 15 : 9, y = Math.max(TOP + 24, p.y - p.r - up - (own ? 17 : 13)), k = cd > 0 ? 1 - cd : ch > 0 ? ch : 1, c = cd > 0 ? '#ff9a3c' : ch >= 1 ? (Math.sin(t * 30) > 0 ? '#ffffff' : '#ffe94a') : ch > 0 ? '#ffe94a' : '#3ff0e0';
   g.save(); g.translate(clamp(p.x, w / 2 + 8, W - w / 2 - 8), y); g.scale(1 + flash * 0.3, 1 + flash * 0.3); if (!own) g.globalAlpha = 0.8;
   if (own && cd <= 0) { g.globalAlpha = 0.3 + 0.15 * Math.sin(t * 7) + flash * 0.4; box(-w / 2 - 7, -h / 2 - 7, w + 14, h + 14, h, c); g.globalAlpha = 1; }
@@ -887,18 +891,22 @@ function body(p, dt){
   if (p.wantDash && p.cd <= 0 && p.stun <= 0) {
     if (p.human && !p.locked) { p.dx = p.fx; p.dy = p.fy; }
     p.locked = false;
-    p.calm = p.ai ? T.cpuCalm / p.ai.aggro * rnd(0.6, 1.4) : 0; p.dash = dashLen(p); p.cd = T.dashCooldown; p.inv = 0; sfx.dash(p.id, (p.chg || 0) / T.chargeMax); p.chg = 0;
+    p.calm = p.ai ? T.cpuCalm / p.ai.aggro * rnd(0.6, 1.4) : 0; p.dash = dashLen(p); p.cd = p.cdm = topPlayer() === p ? T.topCooldown : T.dashCooldown; p.inv = 0; sfx.dash(p.id, (p.chg || 0) / T.chargeMax); p.chg = 0;
     p.vx = p.dx * T.dashSpeed; p.vy = p.dy * T.dashSpeed;
   }
+  // 1位は突進が終わった直後（当たって止まったときも）に少しだけ動けない
+  if (p.dash > 0) { p.dashed = true; p.rest = 0; }
+  else if (p.dashed) { p.dashed = false; p.rest = p.stun <= 0 && topPlayer() === p ? T.topRest : 0; }
   if (p.dash > 0) {
     p.dash -= dt; G.parts.push({ x: p.x, y: p.y, vx: 0, vy: 0, r: p.r * 0.7, color: p.color, life: 0.22, ghost: true });
     if (p.dash <= 0) { p.vx *= 0.35; p.vy *= 0.35; }
-  } else {
+  } else if (p.rest > 0) { p.rest -= dt; p.vx = p.vy = 0; }
+  else {
     const s = p.stun > 0 ? 0 : speedOf(p), k = Math.min(1, dt * (p.stun > 0 ? 4 : ev('ice') ? 1.7 : 13));
     p.vx += (p.ix * s - p.vx) * k; p.vy += (p.iy * s - p.vy) * k;
   }
   p.x += p.vx * dt; p.y += p.vy * dt;
-  const goalR = (24 + level(p) * 6.5 + Math.min(18, p.carry / 40)) * (ev('giant') ? 1.6 : 1) * (topPlayer() === p ? T.topSize : 1);
+  const goalR = (24 + level(p) * 6.5 + Math.min(18, p.carry / 40)) * (ev('giant') ? 1.6 : 1);
   p.r += (Math.min(goalR, 132) - p.r) * Math.min(1, dt * 9);
   if (p.x < p.r || p.x > W - p.r) p.vx *= -0.5; if (p.y < TOP + p.r || p.y > H - p.r) p.vy *= -0.5;
   p.x = clamp(p.x, p.r, W - p.r); p.y = clamp(p.y, TOP + p.r, H - p.r);
@@ -974,7 +982,7 @@ function update(dt){
   for (const p of G.players) {
     if (p.dead > 0) {
       p.dead -= dt;
-      if (p.dead <= 0) { p.x = p.sx; p.y = p.sy; p.r = 24; p.vx = p.vy = 0; p.inv = T.invuln; p.boost = T.boost; fx(-1, 'spawn', p.x, p.y, p.color, p.id); }
+      if (p.dead <= 0) { p.x = p.sx; p.y = p.sy; p.r = 24; p.dashed = false; p.rest = 0; p.vx = p.vy = 0; p.inv = T.invuln; p.boost = T.boost; fx(-1, 'spawn', p.x, p.y, p.color, p.id); }
       if (p.human) { readHuman(p); }
       continue;
     }
@@ -1233,7 +1241,7 @@ function drawHud(t, lead){
     text(p.name, x + 24 + top * 9, 28, 17, top > 0.5 ? lighten(p.color, 0.35) : p.color, 'left'); text(fmt(p.shown), x + 226, 58, 30, top > 0.5 ? '#ffd23e' : '#ffffff', 'right', 6);
     ITEMS.filter(q => p.fxs[q.id] > 0).slice(0, 3).forEach((q, n) => { const bx = x + 34 + n * 35, k = clamp(p.fxs[q.id] / q.time, 0, 1); if (k < 0.3 && Math.sin(t * 22) < -0.2) return; drawOrb(q, bx, 58, 13, t); g.lineWidth = 3.5; g.strokeStyle = '#ffe94a'; g.beginPath(); g.arc(bx, 58, 16, -1.571, -1.571 + k * 6.283); g.stroke(); });
     if (p.dead > 0) text('RESPAWN', x + 226, 28, 14, '#ff9a9a', 'right');
-    else if (p.id === G.me) { box(x + 130, 23, 96, 10, 5, '#0c1022'); box(x + 130, 23, 96 * (1 - p.cd / T.dashCooldown), 10, 5, p.cd > 0 ? '#7c88b5' : '#6ff0e0'); }
+    else if (p.id === G.me) { box(x + 130, 23, 96, 10, 5, '#0c1022'); box(x + 130, 23, 96 * (1 - p.cd / (p.cdm || T.dashCooldown)), 10, 5, p.cd > 0 ? '#7c88b5' : '#6ff0e0'); }
     if (top > 0.02) { g.save(); g.globalAlpha = top; g.translate(x + 7, 23); g.rotate(-0.28 + Math.sin(t * 3) * 0.05); g.scale(16 * top, 16 * top); g.beginPath(); g.moveTo(-1, 0.65); g.lineTo(-1.1, -0.5); g.lineTo(-0.48, 0); g.lineTo(0, -0.9); g.lineTo(0.48, 0); g.lineTo(1.1, -0.5); g.lineTo(1, 0.65); g.closePath(); g.lineJoin = 'round'; g.lineWidth = 0.5; g.strokeStyle = '#10152a'; g.stroke(); g.fillStyle = '#ffd23e'; g.fill(); g.restore(); }
     g.restore();
   });
@@ -1283,8 +1291,8 @@ function drawResult(t){
 // 部屋を作った人（ホスト）のPCがゲームを進め、結果を全員に送る。参加者は操作だけを送る。
 const PREFIX = 'yokubari-burst-', LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 let peer = null, hostConn = null, snaps = [], clockOff = null, lastSnap = 0, dashSeq = 0, tickN = 0, joinTimer = 0;
-const FIELDS = ['x','y','vx','vy','fx','fy','dx','dy','r','carry','hold','banked','best','kills','bankP','dash','cd','dead','inv','stun','wind','boost','chg','sx','sy'];
-const MINE = new Set(['x','y','vx','vy','fx','fy','dx','dy','dash','cd','stun','wind','chg']); // 自分の画面で先に計算する項目
+const FIELDS = ['x','y','vx','vy','fx','fy','dx','dy','r','carry','hold','banked','best','kills','bankP','dash','cd','dead','inv','stun','wind','boost','chg','sx','sy','cdm'];
+const MINE = new Set(['x','y','vx','vy','fx','fy','dx','dy','dash','cd','stun','wind','chg','cdm']); // 自分の画面で先に計算する項目
 let hist = [], sentAt = new Map(), inSeq = 0, myIn = { x: 0, y: 0, held: false, aim: null }, outChg = 0, lastIn = { x: 0, y: 0, held: false, aim: null }, outAim = null, predicting = false, netErr = 0;
 const round3 = (k, v) => typeof v === 'number' ? Math.round(v * 1000) / 1000 : v;
 const cleanName = s => String(s || '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 8) || 'PLAYER';
@@ -1454,7 +1462,7 @@ function reconcile(p, a, m){
   if (sv.stun > 0 && sv.stun > h.stun + 0.05 && !(p.knock > now)) { // はじき飛ばされた：ホストの結果に合わせる
     p.vx = sv.vx; p.vy = sv.vy; p.dash = 0; p.wind = 0; p.stun = Math.max(0, sv.stun - lag); p.knock = now + 300;
   } else if (dashSeen && h.dash > 0.04 && sv.dash <= 0 && p.dash > 0) { p.dash = 0; p.vx *= 0.3; p.vy *= 0.3; } // 相手に当たって止まった
-  if (dashSeen) p.cd = Math.max(0, sv.cd - lag);
+  if (dashSeen) { p.cd = Math.max(0, sv.cd - lag); p.cdm = sv.cdm; }
   const ex = sv.x - h.x, ey = sv.y - h.y, e = Math.hypot(ex, ey), k = e > 220 ? 1 : e < 1.5 ? 0 : p.knock > now ? 0.5 : 0.2;
   netErr = e; p.x += ex * k; p.y += ey * k;
   for (const q of hist) { q.x += ex * k; q.y += ey * k; }
