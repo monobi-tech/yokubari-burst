@@ -109,6 +109,8 @@ const T = {
   respawn: 1, invuln: 1.5, boost: 3,
   coinMax: 34, coinEvery: 0.16,
   feverAt: 10, feverCoin: 3,
+  gemEvery: 11,       // ダイヤが出る間隔（秒）。場に出るのは1個まで
+  topSize: 1.28,      // 1位の体の大きさ（倍）。大きいほど当てられやすい
   eventLen: 7,
   itemEvery: 4.5, itemMax: 3, // アイテムが出る間隔（秒）と同時に置かれる数
   cpuWind: 0.35,      // CPUが突進する前の予告の秒数（長いほどよけやすい）
@@ -227,6 +229,10 @@ const sfxRaw = {
   fever: () => { duck(0.3, 0.9); for (let i = 0; i < 12; i++) tone(330 * Math.pow(2, i / 6), 0.1, 'sawtooth', 0.12, 0, later(i * 0.04)); sweep(0.5, 0.35, 400, 7000, 0, 'bandpass'); tone(120, 0.6, 'sine', 0.8, 0.3, later(0.48)); sweep(1.1, 0.4, 7000, 3000, later(0.48), 'highpass'); },
   finish: () => { [[0, 0], [0, 0.13], [0, 0.26], [5, 0.39], [4, 0.65], [5, 0.78], [7, 0.91]].forEach(([k, d], i) => { for (const h of [0, 4, 7]) tone(523 * Math.pow(2, (k + h) / 12), i === 6 ? 0.9 : 0.16, 'square', 0.075, 0, later(d)); tone(130 * Math.pow(2, k / 12), 0.2, 'triangle', 0.3, 0, later(d)); }); sweep(1.2, 0.25, 6000, 3000, later(0.91), 'highpass'); },
   spawn: mine => { const v = mine ? 1 : 0.3; for (let i = 0; i < 5; i++) tone(392 * Math.pow(2, [0, 5, 9, 12, 17][i] / 12), 0.16, 'triangle', 0.22 * v, 0, later(i * 0.045)); sweep(0.45, 0.35 * v, 500, 6500, 0, 'bandpass'); tone(130, 0.25, 'sine', 0.5 * v, 0.6, later(0.2)); },
+  rich: (k, mine) => { const v = mine ? 1 : 0.25; tone(1568 + k * 220, 0.16, 'triangle', 0.13 * v, 1.5, later(0.03)); tone(2350 + k * 200, 0.2, 'square', 0.035 * v, 0, later(0.07)); if (k >= 3) { if (mine) duck(0.45, 0.6); for (let i = 0; i < 9; i++) tone(784 * Math.pow(2, [0, 4, 7, 12, 16, 19, 24, 28, 31][i] / 12), 0.2, 'triangle', 0.15 * v, 0, later(i * 0.04)); sweep(0.6, 0.2 * v, 5000, 9000, later(0.1), 'highpass'); } },
+  chain: s => { for (let i = 0; i < 5; i++) tone(523 * Math.pow(2, (s * 2 + [0, 4, 7, 12, 16][i]) / 12), 0.14, 'square', 0.1, 0, later(i * 0.035)); tone(130, 0.2, 'sine', 0.4, 0.6); },
+  gem: () => { for (let i = 0; i < 6; i++) tone(1046 * Math.pow(2, [0, 7, 12, 7, 12, 19][i] / 12), 0.22, 'triangle', 0.12, 0, later(i * 0.07)); },
+  ready: () => { tone(880, 0.06, 'triangle', 0.13); tone(1318, 0.12, 'triangle', 0.13, 0, later(0.05)); },
   tick: () => tone(900, 0.04, 'square', 0.07),
   go: () => { for (const f of [523, 784, 1046]) tone(f, 0.45, 'square', 0.09); tone(130, 0.3, 'sine', 0.6, 0.4); sweep(0.7, 0.25, 7000, 4000, 0, 'highpass'); },
   event: () => { tone(440, 0.3, 'sawtooth', 0.12, 2); tone(660, 0.35, 'square', 0.08, 2); sweep(0.8, 0.2, 6000, 3000, 0, 'highpass'); },
@@ -410,7 +416,7 @@ const speedOf = p => (T.baseSpeed - T.slowPerLevel * level(p)) * (p.boost > 0 ? 
 
 function start(){
   G.removed = []; G.fullCoins = true; G.state = 'count'; G.count = 2.4; G.time = 0; G.fever = false; G.event = null; G.next = null;
-  G.items = []; G.itemT = 3; G.coins = []; G.parts = []; G.pops = []; G.coinT = 0; G.shake = 0; G.stop = 0; G.banner = null; G.lastTick = 99;
+  G.items = []; G.itemT = 3; G.coins = []; G.parts = []; G.pops = []; G.coinT = 0; G.gemT = 7; G.shake = 0; G.stop = 0; G.banner = null; G.lastTick = 99;
   G.bank = { x: HOME.x, y: HOME.y }; bgmStep = 0;
   G.deck = EVENTS.slice().sort(() => Math.random() - 0.5);
   G.players = [0, 1, 2, 3].map(i => {
@@ -425,9 +431,14 @@ function start(){
   for (const k in pressed) delete pressed[k];
 }
 function newGoal(p){ if (p.ai) p.goal = Math.round(rnd(p.ai.goal[0], p.ai.goal[1])); }
+function spawnGem(){ // みんなからなるべく遠い場所に出す
+  let b = null, bd = -1; for (let i = 0; i < 10; i++) { const q = { x: rnd(110, W - 110), y: rnd(TOP + 120, H - 90) }, d = Math.min(...G.players.map(p => p.dead > 0 ? 999 : dist(p, q)), dist(q, G.bank) + 60); if (d > bd) { bd = d; b = q; } }
+  G.coins.push({ id: ++G.cid, x: b.x, y: b.y, vx: 0, vy: 0, v: COINS[3].v, k: 3, wait: 0.25, age: 0, seed: 0 });
+  fx(-1, 'gem', b.x, b.y); banner('DIAMOND!!', '', '#8ff0ff', 1.1);
+}
 function spawnCoin(){
-  const big = Math.random() < 0.08, m = G.fever ? T.feverCoin : 1;
-  G.coins.push({ id: ++G.cid, x: rnd(40, W - 40), y: rnd(TOP + 40, H - 40), vx: 0, vy: 0, v: (big ? 50 : 10) * m, wait: 0.25, age: 0, seed: rnd(0, 6) });
+  const q = Math.random(), k = q < 0.08 ? 2 : q < 0.26 ? 1 : 0, m = G.fever ? T.feverCoin : 1;
+  G.coins.push({ id: ++G.cid, x: rnd(40, W - 40), y: rnd(TOP + 40, H - 40), vx: 0, vy: 0, v: COINS[k].v * m, k: k + (G.fever ? 4 : 0), wait: 0.25, age: 0, seed: rnd(0, 6) });
 }
 function popRaw(x, y, text, color, size, life = 0.8){ G.pops.push({ x, y, text, color, size, life, max: life }); }
 function burstRaw(x, y, color, n, sp){
@@ -446,7 +457,7 @@ function explode(v, by){
   const val = value(v), n = clamp(Math.round(v.carry / 10), 3, 32);
   for (let i = 0; i < n; i++) {
     const a = i / n * 6.283 + rnd(-0.2, 0.2), s = rnd(200, 560);
-    G.coins.push({ id: ++G.cid, x: v.x, y: v.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, v: Math.floor(v.carry / n) + (i < v.carry % n ? 1 : 0), wait: 0.35, age: 0, seed: rnd(0, 6) });
+    G.coins.push({ id: ++G.cid, x: v.x, y: v.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, v: Math.floor(v.carry / n) + (i < v.carry % n ? 1 : 0), k: kindOf(v.carry / n), wait: 0.35, age: 0, seed: rnd(0, 6) });
   }
   fx(-1, 'boom', v.x, v.y, v.color, val, v.id, by.id);
   G.stop = G.slots.some(q => q && q.conn) ? 0 : 0.06 + power(val) * 0.13; // オンライン中は止めない（ずれの原因になる）
@@ -460,7 +471,7 @@ function explode(v, by){
 
 // ===== 派手な演出（見た目だけ。勝敗には影響しない） =====
 const CALM = matchMedia('(prefers-reduced-motion: reduce)').matches; // PCの設定で「動きを減らす」なら揺れを抑える
-const E = { rings: [], glows: [], bits: [], marks: [], fly: [], counts: [], icons: [], hud: [0, 0, 0, 0], order: [0, 1, 2, 3], cardX: [], cardUp: [0, 0, 0, 0], top: [0, 0, 0, 0], cam: { x: 0, y: 0, z: 0 }, hurt: 0, win: 0, you: 0, prev: '' };
+const E = { rings: [], glows: [], bits: [], marks: [], fly: [], counts: [], icons: [], hud: [0, 0, 0, 0], order: [0, 1, 2, 3], cardX: [], cardUp: [0, 0, 0, 0], top: [0, 0, 0, 0], cam: { x: 0, y: 0, z: 0 }, hurt: 0, win: 0, you: 0, ready: 0, cd: 0, prev: '' };
 const PARTY = ['#ff5466', '#3fa9ff', '#86dd4a', '#d583ff', '#ffd23e', '#ffffff'];
 const power = v => clamp(Math.log10(Math.max(v, 100) / 100) / 2.6, 0, 1); // 100→0、4万以上→1
 function shakeCam(x, y, sh, z){ if (CALM) return; G.shake = Math.min(34, Math.max(G.shake, sh)); if (z > E.cam.z) E.cam = { x, y, z }; }
@@ -532,6 +543,7 @@ function fxStep(dt){
   for (const q of E.fly) if ((q.t += dt) >= q.life) E.hud[q.id] = 1;
   E.fly = E.fly.filter(q => q.t < q.life);
   rankStep(dt);
+  { const p = G.players[G.me]; E.ready = Math.max(0, E.ready - dt * 4); if (p && G.state === 'play') { if (E.cd > 0 && p.cd <= 0 && !(p.dead > 0)) { E.ready = 1; sfxRaw.ready(); } E.cd = p.cd; } } // また攻撃できる合図
   E.hud = E.hud.map(v => Math.max(0, v - dt * 4)); E.hurt = Math.max(0, E.hurt - dt * 1.5); if (G.state !== 'count') E.you = Math.max(0, E.you - dt); E.cam.z *= Math.exp(-dt * 6.5); if (E.cam.z < 0.001) E.cam.z = 0;
   if (G.state === 'result' && E.win > 0) { E.win -= dt; if (Math.random() < dt * 45) bits(rnd(0, W), -10, PARTY, 2, 160, 0, 3.2, 14); }
   if (G.state === 'play') for (const p of G.players) { // 溜め：光の粒が集まり、音が上がっていく
@@ -732,6 +744,78 @@ function drawOwnFloor(p, t){ // 自分の足元だけ、明るい光と回る枠
   g.lineCap = 'butt';
 }
 
+// ===== コインの種類 =====  k: 0 ブロンズ / 1 シルバー / 2 ゴールド / 3 ダイヤ。4 を足すとフィーバー用（虹色・3倍）
+const COINS = [
+  { v: 10, r: 10, dark: '#7d3f1a', main: '#e0894a', light: '#ffc79a' },
+  { v: 20, r: 13, dark: '#66738f', main: '#cdd7ea', light: '#ffffff' },
+  { v: 50, r: 17, dark: '#c07f00', main: '#ffd23e', light: '#fff6b8' },
+  { v: 200, r: 24, dark: '#0f7fb8', main: '#6fe9ff', light: '#ffffff' }];
+const kindOf = v => v >= 50 ? 2 : v >= 20 ? 1 : 0;
+const RAINBOW = ['#ff5466', '#ff9a3c', '#ffe94a', '#86dd4a', '#3fd0ff', '#b98aff'];
+function coinColors(k){ return k > 3 ? [...RAINBOW, '#ffffff'] : [COINS[k].main, COINS[k].light, '#ffffff']; }
+// コインを取った瞬間。続けて取るほど、価値が高いほど派手になる
+FX.pick = (x, y, k, chain, id) => {
+  k = clamp(k | 0, 0, 7); const mine = id === G.me, kind = k % 4, rich = kind + (k > 3 ? 1 : 0), col = coinColors(k);
+  sfxRaw.coin(chain, id); if (rich >= 2) sfxRaw.rich(rich, mine);
+  bits(x, y, col, (mine ? 5 : 2) + rich * (mine ? 5 : 2), 260 + rich * 70, 160, 0.5 + rich * 0.08, 6 + rich);
+  if (mine || rich >= 2) ring(x, y, COINS[kind].main, 34 + rich * 20, 5 + rich * 2, 0.26);
+  if (kind === 3) { // ダイヤ
+    E.glows.push({ x, y, color: '#6fe9ff', r: 300, life: 0.6, t: 0, a: 0.6, rays: 1.2, len: 300, beam: 60, tint: '#9ff2ff' });
+    ring(x, y, '#ffffff', 260, 20, 0.5); ring(x, y, '#6fe9ff', 380, 16, 0.75, 0.08); bits(x, y, ['#6fe9ff', '#ffffff', '#b98aff', '#ffd23e'], mine ? 60 : 34, 640, 320, 1.1, 11);
+    shakeCam(x, y, mine ? 12 : 5, mine ? 0.06 : 0.02); if (mine) rumble(0.7, 0.6, 220); popRaw(x, y - 120, 'DIAMOND GET!', '#9ff2ff', mine ? 46 : 28, 1.2);
+  }
+  if (mine && chain > 0 && chain % 10 === 0) { // 10枚ごとのごほうび演出（点数は変わらない）
+    const p = G.players[G.me], s = Math.min(chain / 10, 5); popRaw(p.x, p.y + p.r + 96, chain + ' CHAIN!!', RAINBOW[(chain / 10 - 1) % 6], 34 + s * 7, 1.1);
+    ring(p.x, p.y, '#ffe94a', 120 + s * 40, 12 + s * 2, 0.45); bits(p.x, p.y, RAINBOW, 16 + s * 9, 460 + s * 40, 260, 0.9, 9); sfxRaw.chain(s); shakeCam(p.x, p.y, 2 + s, 0.012 * s);
+  }
+};
+FX.gem = (x, y) => { // ダイヤが出た合図
+  E.glows.push({ x, y, color: '#6fe9ff', r: 220, life: 0.8, t: 0, a: 0.5, rays: 1, len: 230, beam: 70, tint: '#9ff2ff' });
+  ring(x, y, '#ffffff', 200, 14, 0.5); ring(x, y, '#6fe9ff', 420, 12, 0.9, 0.1); bits(x, y, ['#6fe9ff', '#ffffff'], 26, 420, 260, 0.9, 9); sfxRaw.gem();
+};
+function drawGem(x, y, r, t){
+  g.save(); g.translate(x, y); g.scale(r, r); const sw = 0.86 + 0.14 * Math.cos(t * 3); g.scale(sw, 1); g.lineJoin = 'round';
+  const o = new Path2D('M-.55 -.7 H.55 L1 -.15 L0 .95 L-1 -.15 Z'); g.lineWidth = 0.34; g.strokeStyle = '#10152a'; g.stroke(o); g.fillStyle = '#4fd6f7'; g.fill(o);
+  for (const [c, q] of [['#c9f8ff', 'M-.55 -.7 L-.36 -.15 H-1 Z'], ['#ffffff', 'M-.55 -.7 H.55 L.36 -.15 H-.36 Z'], ['#8feaff', 'M.55 -.7 L1 -.15 H.36 Z'], ['#7be3fb', 'M-1 -.15 H-.36 L0 .95 Z'], ['#b4f4ff', 'M-.36 -.15 H.36 L0 .95 Z'], ['#22a9d8', 'M.36 -.15 H1 L0 .95 Z']]) { g.fillStyle = c; g.fill(new Path2D(q)); }
+  g.restore();
+}
+function twinkle(x, y, s){ if (s <= 0) return; g.fillStyle = '#ffffff'; g.beginPath(); for (let i = 0; i < 8; i++) { const a = i * 0.7854, q = i % 2 ? s * 0.24 : s; g.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } g.closePath(); g.fill(); }
+function drawCoin(c, t){
+  const k = c.k === undefined ? (c.v >= 40 ? 2 : 0) : c.k, kind = k % 4, fever = k > 3, K = COINS[c.k === undefined && !kind ? 2 : kind], r = c.k === undefined && !kind ? 11 : K.r + (fever ? 2 : 0), drop = Math.max(0, 0.25 - c.age) * 260, w = Math.abs(Math.cos(t * 4 + c.seed)), y = c.y - drop;
+  if (c.wait > 0 && drop <= 0 && Math.hypot(c.vx, c.vy) < 1) return;
+  if (kind === 3) { // ダイヤ：光の柱と回る後光で、どこからでも見える
+    const d = g.createLinearGradient(0, y - 260, 0, y); d.addColorStop(0, 'rgba(111,233,255,0)'); d.addColorStop(1, 'rgba(111,233,255,.55)'); const pw = 15 + Math.sin(t * 6) * 4; g.fillStyle = d; g.fillRect(c.x - pw, y - 260, pw * 2, 260);
+    g.fillStyle = 'rgba(159,242,255,.22)'; for (let i = 0; i < 8; i++) { const a = t * 1.2 + i * 0.7854; g.beginPath(); g.moveTo(c.x, y); g.lineTo(c.x + Math.cos(a) * 74, y + Math.sin(a) * 74); g.lineTo(c.x + Math.cos(a + 0.36) * 74, y + Math.sin(a + 0.36) * 74); g.fill(); }
+    const b = Math.sin(t * 4) * 5; circle(c.x, y + b, r * 1.35, 'rgba(111,233,255,.35)'); drawGem(c.x, y + b, r, t); twinkle(c.x + 15, y + b - 15, 11 * Math.max(0, Math.sin(t * 5))); return;
+  }
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(c.x, c.y + r, r * 0.8, 4, 0, 0, 6.284); g.fill();
+  const hue = (t * 220 + c.seed * 60) % 360, main = fever ? 'hsl(' + hue + ' 100% 62%)' : K.main, dark = fever ? 'hsl(' + (hue + 40) % 360 + ' 85% 38%)' : K.dark, light = fever ? '#ffffff' : K.light;
+  if (fever) { g.globalAlpha = 0.35; circle(c.x, y, r * (1.5 + 0.15 * Math.sin(t * 9 + c.seed)), main); g.globalAlpha = 1; } else if (kind === 2) circle(c.x, y, r * 1.35, 'rgba(255,210,62,.2)');
+  const W1 = r * (0.3 + 0.7 * w), el = (dy, a, b, col) => { g.fillStyle = col; g.beginPath(); g.ellipse(c.x, y + dy, a, b, 0, 0, 6.284); g.fill(); };
+  el(3, W1, r, dark); el(0, W1, r * 0.96, main); if (w > 0.35) { el(0, W1 * 0.74, r * 0.72, dark); el(0.8, W1 * 0.68, r * 0.66, light); el(0, W1 * 0.5, r * 0.5, main); } // ふちと、へこんだ模様
+  if (kind || fever) twinkle(c.x + r * 0.55, y - r * 0.6, (5 + kind * 3) * Math.max(0, Math.sin(t * 3.2 + c.seed * 2.1) * 1.6 - 0.6));
+}
+const topPlayer = () => { let b = null; for (const p of G.players) if (p.banked > (b ? b.banked : 0)) b = p; return b; };
+function drawCrownAura(p, t){ // 1位：金色の後光と、まわりを回る星
+  const R = p.r * 1.75 + 16, d = g.createRadialGradient(p.x, p.y, p.r * 0.6, p.x, p.y, R); d.addColorStop(0, 'rgba(255,215,80,.6)'); d.addColorStop(1, 'rgba(255,190,40,0)'); circle(p.x, p.y, R, d);
+  g.fillStyle = 'rgba(255,226,120,.2)'; for (let i = 0; i < 9; i++) { const a = t * 0.9 + i * 0.698, l = R * (1.02 + 0.12 * Math.sin(t * 5 + i * 2)); g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x + Math.cos(a) * l, p.y + Math.sin(a) * l); g.lineTo(p.x + Math.cos(a + 0.3) * l, p.y + Math.sin(a + 0.3) * l); g.fill(); }
+  for (let i = 0; i < 5; i++) { const a = -t * 1.7 + i * 1.2566; twinkle(p.x + Math.cos(a) * (p.r + 20), p.y + Math.sin(a) * (p.r + 20), 8 + 4 * Math.sin(t * 7 + i * 1.9)); }
+}
+function drawChain(p, t){ // 続けて取っている枚数。途切れるまでの時間で薄くなる
+  if (!(p.chain >= 4) || !(p.chainT > 0)) return; const q = Math.min(p.chain, 40), x = p.x + (p.x > W - 190 ? -1 : 1) * (p.r + 58);
+  g.globalAlpha = clamp(p.chainT * 2.5, 0, 1); text(p.chain, x, p.y - 8, 28 + q * 0.7 + Math.max(0, p.chainT - 0.85) * 60, RAINBOW[Math.floor(p.chain / 10) % 6], 'center', 8); text('CHAIN', x, p.y + 20, 15, '#ffffff', 'center', 5); g.globalAlpha = 1;
+}
+// 攻撃ゲージ：頭の上。たまる途中はオレンジ、満タンは水色、長押しで溜めている間は黄色
+function drawGauge(p, t, own, up){
+  const cd = clamp(p.cd / T.dashCooldown, 0, 1), ch = clamp((p.chg || 0) / T.chargeMax, 0, 1), flash = own ? E.ready : 0; if (!own && (cd <= 0 || p.fxs.stealth > 0)) return;
+  const w = own ? 84 : 50, h = own ? 15 : 9, y = Math.max(TOP + 24, p.y - p.r - up - (own ? 17 : 13)), k = cd > 0 ? 1 - cd : ch > 0 ? ch : 1, c = cd > 0 ? '#ff9a3c' : ch >= 1 ? (Math.sin(t * 30) > 0 ? '#ffffff' : '#ffe94a') : ch > 0 ? '#ffe94a' : '#3ff0e0';
+  g.save(); g.translate(clamp(p.x, w / 2 + 8, W - w / 2 - 8), y); g.scale(1 + flash * 0.3, 1 + flash * 0.3); if (!own) g.globalAlpha = 0.8;
+  if (own && cd <= 0) { g.globalAlpha = 0.3 + 0.15 * Math.sin(t * 7) + flash * 0.4; box(-w / 2 - 7, -h / 2 - 7, w + 14, h + 14, h, c); g.globalAlpha = 1; }
+  if (own) box(-w / 2 - 4, -h / 2 - 4, w + 8, h + 8, h / 2 + 4, '#ffffff');
+  box(-w / 2 - 2, -h / 2 - 2, w + 4, h + 4, h / 2 + 2, '#10152a'); if (w * k > 2) { box(-w / 2, -h / 2, w * k, h, Math.min(h / 2, w * k / 2), c); g.globalAlpha *= 0.5; box(-w / 2 + 3, -h / 2 + 2, Math.max(0, w * k - 6), h * 0.28, 2, '#ffffff'); }
+  g.restore();
+}
+
 // ===== CPUの考え方 =====
 function think(p, dt){
   p.wantDash = false; p.aiT -= dt;
@@ -814,8 +898,8 @@ function body(p, dt){
     p.vx += (p.ix * s - p.vx) * k; p.vy += (p.iy * s - p.vy) * k;
   }
   p.x += p.vx * dt; p.y += p.vy * dt;
-  const goalR = (24 + level(p) * 6.5 + Math.min(18, p.carry / 40)) * (ev('giant') ? 1.6 : 1);
-  p.r += (goalR - p.r) * Math.min(1, dt * 9);
+  const goalR = (24 + level(p) * 6.5 + Math.min(18, p.carry / 40)) * (ev('giant') ? 1.6 : 1) * (topPlayer() === p ? T.topSize : 1);
+  p.r += (Math.min(goalR, 132) - p.r) * Math.min(1, dt * 9);
   if (p.x < p.r || p.x > W - p.r) p.vx *= -0.5; if (p.y < TOP + p.r || p.y > H - p.r) p.vy *= -0.5;
   p.x = clamp(p.x, p.r, W - p.r); p.y = clamp(p.y, TOP + p.r, H - p.r);
 }
@@ -862,6 +946,7 @@ function update(dt){
   if (G.event && (G.event.t -= dt) <= 0) { if (ev('move')) { G.bank = { ...HOME }; G.players.forEach(p => p.bankP = 0); } G.event = null; }
 
   // コイン
+  if ((G.gemT -= dt) <= 0) { G.gemT = T.gemEvery; if (!G.coins.some(c => c.k === 3)) spawnGem(); }
   G.coinT -= dt;
   if (G.coinT <= 0) {
     const rain = ev('rain'); G.coinT = rain ? 0.04 : G.fever ? 0.09 : T.coinEvery;
@@ -908,9 +993,8 @@ function update(dt){
 
     // コインを拾う
     for (const c of G.coins) if (!c.got && c.wait <= 0 && dist(p, c) < p.r + 16) {
-      c.got = true; p.carry += c.v; p.chain++; p.chainT = 1; sfx.coin(p.chain, p.id);
-      if (p.human) fx(p.id, 'pop', c.x, c.y - 10, '+' + fmt(c.v * mult(p)), '#ffe37a', Math.min(18 + p.chain, 34), 0.55);
-      burstParts(c.x, c.y, '#ffd23e', 3, 160);
+      c.got = true; p.carry += c.v; p.chain++; p.chainT = 1; fx(-1, 'pick', c.x, c.y, c.k, p.chain, p.id, c.id);
+      if (p.human) fx(p.id, 'pop', c.x, c.y - 10, '+' + fmt(c.v * mult(p)), c.k > 3 ? '#ffffff' : COINS[c.k % 4].light, Math.min(18 + p.chain, 34) + c.k % 4 * 5, 0.6);
     }
     // 倍率アップと換金
     const inBank = dist(p, G.bank) < T.bankRadius;
@@ -1033,13 +1117,6 @@ function drawHorn(p, t){
   if (charging && q >= 1 && p.id === G.me) text('MAX', p.x, p.y - p.r - 30, 30, '#ffd23e', 'center', 8);
   if (p.wind > 0) text('!', p.x, p.y - p.r - 26, 46, '#ff4040', 'center', 9);
 }
-function drawCoin(c, t){
-  const drop = Math.max(0, 0.25 - c.age) * 260, w = Math.abs(Math.cos(t * 4 + c.seed)), r = c.v >= 40 ? 17 : 11;
-  if (c.wait > 0 && drop <= 0 && Math.hypot(c.vx, c.vy) < 1) return;
-  g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(c.x, c.y + r, r * 0.8, 4, 0, 0, 6.284); g.fill();
-  g.fillStyle = '#c98a00'; g.beginPath(); g.ellipse(c.x, c.y - drop + 2, r * (0.35 + 0.65 * w), r, 0, 0, 6.284); g.fill();
-  g.fillStyle = c.v >= 40 ? '#fff0a0' : '#ffd23e'; g.beginPath(); g.ellipse(c.x, c.y - drop, r * (0.3 + 0.65 * w), r * 0.9, 0, 0, 6.284); g.fill();
-}
 function draw(now){
   const t = now / 1000;
   g.setTransform(scale, 0, 0, scale, 0, 0);
@@ -1092,6 +1169,7 @@ function draw(now){
     if (p.fxs.magnet > 0) { g.lineWidth = 3; g.strokeStyle = 'rgba(255,127,176,.55)'; g.beginPath(); g.arc(p.x, p.y, Math.max(p.r, 260 - (t * 220) % 220), 0, 6.284); g.stroke(); }
     if (p.fxs.speed > 0) for (let i = 1; i < 4; i++) { g.globalAlpha = 0.28 - i * 0.07; circle(p.x - p.vx * i * 0.035, p.y - p.vy * i * 0.035, p.r, '#ff9a3c'); g.globalAlpha = 1; }
     if (lv >= 3) circle(p.x, p.y, p.r + 8 + Math.sin(t * 10) * 4, 'rgba(255,210,62,' + (0.1 + lv * 0.05) + ')');
+    if (p === lead && p.banked > 0) drawCrownAura(p, t);
     if (own) { drawOwnFloor(p, t); g.lineWidth = 4; g.strokeStyle = '#fff'; g.beginPath(); g.arc(p.x, p.y, p.r + 5, 0, 6.284); g.stroke(); }
     g.globalAlpha = p.inv > 0 ? 0.55 + 0.25 * Math.sin(t * 16) : p.fxs.stealth > 0 ? 0.72 : 1;
     drawHorn(p, t);
@@ -1109,7 +1187,8 @@ function draw(now){
       g.lineWidth = 5; g.strokeStyle = '#ffd23e'; g.beginPath(); g.arc(p.x, p.y, p.r + 1, -1.571, -1.571 + f * 6.283); g.stroke();
     } else text(p.name, p.x, p.y + p.r + 16, 15, '#fff', 'center', 5);
     if (p.bankP > 0) { g.lineWidth = 12; g.strokeStyle = '#ffd23e'; g.beginPath(); g.arc(p.x, p.y, p.r + 14, -1.571, -1.571 + p.bankP / T.bankTime * 6.283); g.stroke(); }
-    if (own) drawYou(p, t, clamp(E.you, 0, 1), (p.inv > 0.5 || p.fxs.stealth > 0 || p.wind > 0 || p.chg >= T.chargeMax || p.stun > 0 ? 40 : 0) + (p === lead && p.banked > 0 ? p.r * 0.5 : 0));
+    const up = (p.inv > 0.5 || p.fxs.stealth > 0 || p.wind > 0 || p.chg >= T.chargeMax || p.stun > 0 ? 40 : 0) + (p === lead && p.banked > 0 ? p.r * 0.6 : 0);
+    drawGauge(p, t, own, up); if (own) { drawYou(p, t, clamp(E.you, 0, 1), up + 26); drawChain(p, t); }
   }
   drawSouls(t); drawTopFx(); drawIcons(t);
   for (const q of G.pops) { g.globalAlpha = clamp(q.life / q.max * 2, 0, 1); const k = 1 + Math.max(0, q.life / q.max - 0.8) * 2.5; text(q.text, clamp(q.x, 90, W - 90), Math.max(q.y, TOP + 24), q.size * k, q.color, 'center', 7); }
@@ -1297,7 +1376,7 @@ function joinRoom(code){
       else if (m.k === 'version') {
         if (m.v > VERSION) { history.replaceState(null, '', location.pathname + '#' + code); leave('アップデートちゅう…'); reloadTo(m.v); } else leave('ホストのゲームがふるいバージョンです。ホストがリロードしてね');
       }
-      else if (m.k === 'welcome') { clearTimeout(joinTimer); setStatus(''); G.mode = 'client'; G.me = m.id; G.code = code; G.state = 'lobby'; G.players = []; G.coins = []; G.items = []; dashSeq = 0; inSeq = 0; hist = []; sentAt.clear(); predicting = false; lastSnap = performance.now(); }
+      else if (m.k === 'welcome') { clearTimeout(joinTimer); setStatus(''); G.mode = 'client'; G.me = m.id; G.code = code; G.state = 'lobby'; G.players = []; G.coins = []; G.items = []; dashSeq = 0; inSeq = 0; hist = []; picked.clear(); sentAt.clear(); predicting = false; lastSnap = performance.now(); }
       else if (m.k === 's' && G.mode === 'client') receive(m);
     });
     c.on('close', () => { if (peer === me) leave('ホストがいなくなりました'); });
@@ -1322,7 +1401,7 @@ function sendAll(){
     sl: G.slots.map(s => s && s.name), ak: G.slots.map(s => s && s.conn ? [s.q, now - s.qt, s.seq - (s.dash ? 1 : 0)] : 0), fx: G.evq.splice(0).slice(-60), cf: full,
     pl: G.players.map(p => [p.name, p.human ? 1 : 0, p.fxs, ...FIELDS.map(f => p[f])]),
     it: G.items.map(q => [q.id, q.x, q.y, q.age, q.uid]), co: [] };
-  for (const c of G.coins) if (full || Math.abs(c.x - (c.sx ?? -99)) + Math.abs(c.y - (c.sy ?? -99)) > 1) { m.co.push([c.id, Math.round(c.x), Math.round(c.y), c.v]); c.sx = c.x; c.sy = c.y; }
+  for (const c of G.coins) if (full || Math.abs(c.x - (c.sx ?? -99)) + Math.abs(c.y - (c.sy ?? -99)) > 1) { m.co.push([c.id, Math.round(c.x), Math.round(c.y), c.v, c.k]); c.sx = c.x; c.sy = c.y; }
   m.rm = G.removed.splice(0);
   const data = JSON.parse(JSON.stringify(m, round3));
   for (let i = 1; i < 4; i++) {
@@ -1330,6 +1409,12 @@ function sendAll(){
     if (c.dataChannel && c.dataChannel.bufferedAmount > 60000) { G.fullCoins = true; continue; } // 回線が詰まったら1回休む
     c.send(data);
   }
+}
+const picked = new Set(); // 自分の画面で先に演出を出したコイン
+function alreadyPicked(a){
+  if (picked.delete(a[5])) return true;
+  const p = G.players[G.me]; if (p) { p.chain = p.chainT > 0 ? (p.chain || 0) + 1 : 1; p.chainT = 1; a[3] = p.chain; } // ホストの判定が先に届いた：ここで演出を出す
+  return false;
 }
 function receive(m){
   const now = lastSnap = performance.now(), d = now - m.t;
@@ -1350,10 +1435,10 @@ function receive(m){
   });
   if (m.st === 'result') G.rank = G.players.slice().sort((a, b) => b.banked - a.banked);
   const have = new Map(G.coins.map(c => [c.id, c])), seen = new Set();
-  for (const [id, x, y, v] of m.co) { seen.add(id); const c = have.get(id); if (c) { c.tx = x; c.ty = y; } else G.coins.push({ id, x, y, tx: x, ty: y, v, age: 0, wait: 0, vx: 0, vy: 0, seed: id % 6 }); }
+  for (const [id, x, y, v, k] of m.co) { seen.add(id); const c = have.get(id); if (c) { c.tx = x; c.ty = y; } else G.coins.push({ id, x, y, tx: x, ty: y, v, k: clamp(k | 0, 0, 7), age: 0, wait: 0, vx: 0, vy: 0, seed: id % 6 }); }
   const rm = new Set(m.rm); G.coins = G.coins.filter(c => !rm.has(c.id) && (!m.cf || seen.has(c.id)));
   G.items = m.it.map(q => ({ ...ITEMS.find(z => z.id === q[0]), x: q[1], y: q[2], age: q[3] })).filter(q => q.id);
-  for (const [only, type, ...a] of m.fx) if (!(predicting && type === 's' && (a[0] === 'dash' && a[1] === G.me || a[0] === 'coin' && a[2] === G.me)) && ((only < 0 || only === G.me) && Object.hasOwn(FX, type))) FX[type](...a);
+  for (const [only, type, ...a] of m.fx) if (!(predicting && (type === 's' && a[0] === 'dash' && a[1] === G.me || type === 'pick' && a[4] === G.me && alreadyPicked(a))) && ((only < 0 || only === G.me) && Object.hasOwn(FX, type))) FX[type](...a);
 }
 // 参加者側：ホストの結果と、自分の画面で先に動かした結果のずれを直す。true なら先読みを続ける
 function reconcile(p, a, m){
@@ -1394,7 +1479,7 @@ function predict(dt){
   // コインも触れた瞬間に消して音を鳴らす（得点の計算はホスト）
   if ((p.chainT = (p.chainT || 0) - dt) < 0) p.chain = 0;
   for (const c of G.coins) if (!(c.hide > now) && c.age > 0.35 && dist(p, c) < p.r + 14) {
-    c.hide = now + 600; p.chain = (p.chain || 0) + 1; p.chainT = 1; sfx.coin(p.chain, p.id); burstParts(c.x, c.y, '#ffd23e', 3, 160);
+    c.hide = now + 600; p.chain = (p.chain || 0) + 1; p.chainT = 1; picked.add(c.id); if (picked.size > 200) picked.delete(picked.values().next().value); FX.pick(c.x, c.y, c.k, p.chain, p.id);
   }
 }
 // 参加者側：届いた位置の間をなめらかにつなぐ
@@ -1470,7 +1555,7 @@ function howTo(open){
       c.width = c.height = 208; h.textContent = title; p.textContent = body; e.append(c, h, p); $('cards').append(e);
       const old = g; g = c.getContext('2d'); g.scale(2, 2); try { paint(); } finally { g = old; }
     };
-    card('GET COIN!', 'もっているほど パワーアップ! MAX ×64', () => { drawFace(52, 56, 34, COLORS[0], 1, 0, 6, 0); for (const [x, y] of [[14, 20], [90, 18], [94, 86], [12, 88]]) drawCoin({ x, y, v: 50, seed: 0, age: 1, wait: 0 }, 0); });
+    card('GET COIN!', 'もっているほど パワーアップ! MAX ×64', () => { drawFace(52, 56, 34, COLORS[0], 1, 0, 6, 0); [[13, 18], [91, 18], [89, 84]].forEach(([x, y], k) => drawCoin({ x, y, v: 50, k, seed: 0, age: 1, wait: 0 }, 0)); drawGem(15, 86, 15, 0); });
     card('BANK!', 'BANK で ストップして スコア ゲット!', () => { circle(52, 52, 46, '#7a5a12'); g.lineWidth = 6; g.strokeStyle = '#ffd23e'; g.beginPath(); g.arc(52, 52, 43, 0, 4.6); g.stroke(); drawFace(52, 52, 26, COLORS[1], 0, 0, 2, 0); });
     card('DASH!', 'ながおしで チャージ! ロング DASH!', () => { drawHorn({ x: 38, y: 52, r: 26, dash: 1, wind: 0, dx: 1, dy: 0, fx: 1, fy: 0, cd: 0, stun: 0 }, 0); drawFace(38, 52, 26, COLORS[2], 1, 0, 3, 0); });
     card('DANGER!', 'レッドのツノは アウト! コイン ぜんぶ ロスト', () => { drawHorn({ x: 66, y: 54, r: 24, dash: 0, wind: 0.1, dx: -1, dy: 0, fx: -1, fy: 0, cd: 0, stun: 0 }, 0); drawFace(66, 54, 24, COLORS[3], -1, 0, 4, 0); });
